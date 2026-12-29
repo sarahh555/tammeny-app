@@ -204,6 +204,7 @@ type NoticeAnalysis = {
   reassurance: string
   moneyStatus: string
   unclear?: boolean
+  balanceNotStated?: boolean
   accessStatus: string
   durationStatus: string
   accountHealth: string
@@ -907,6 +908,17 @@ function applyTrustRules(analysis: NoticeAnalysis): NoticeAnalysis {
     }
   }
 
+  const mentionsMoneyState = /\b(balance|funds)\b/.test(text)
+  if (!mentionsMoneyState) {
+    const notStated = "The notice doesn’t say whether your balance is affected."
+    analysis = {
+      ...analysis,
+      balanceNotStated: true,
+      moneyStatus: "Not stated in the notice",
+      reassurance: notStated,
+    }
+  }
+
   const asksForId =
     /(upload|provide|send|submit)[^.]{0,40}(photo id|government id|passport|identity document)|(verify|confirm) your identity/.test(
       text,
@@ -1515,7 +1527,9 @@ function ExplanationScreen({
 }) {
   const safetyHeadline = analysis.unclear
     ? "We can’t tell from this text whether your money is affected."
-    : analysis.severity === "High"
+    : analysis.balanceNotStated
+      ? "The notice doesn’t say your balance is affected. Check your official account."
+      : analysis.severity === "High"
       ? "Your money has not disappeared, but access needs attention."
       : analysis.severity === "Medium"
         ? "Your money is likely safe, with some access temporarily limited."
