@@ -892,6 +892,21 @@ function applyTrustRules(analysis: NoticeAnalysis): NoticeAnalysis {
     }
   }
 
+  const blockedClause = text.match(
+    /(?:cannot|can't|can’t|unable to|not able to) ([^.!?]*)/,
+  )?.[1]
+  const blocked = ["send", "withdraw", "receive"].filter((verb) =>
+    new RegExp(`\\b${verb}\\b`).test(blockedClause ?? ""),
+  )
+  if (blocked.length > 0) {
+    const statement = `You cannot ${blocked.join(" or ")} money right now`
+    analysis = {
+      ...analysis,
+      accessStatus: statement,
+      impact: `${statement}. The notice states this directly.`,
+    }
+  }
+
   const asksForId =
     /(upload|provide|send|submit)[^.]{0,40}(photo id|government id|passport|identity document)|(verify|confirm) your identity/.test(
       text,
@@ -1293,7 +1308,7 @@ function Sidebar({
                       : "Add your notice"
                     : index === 1
                       ? analysis
-                        ? `${analysis.resolutionConfidence}% confidence`
+                        ? "Assessment ready"
                         : "Complete account issue"
                       : index === 2
                         ? analysis
@@ -1519,12 +1534,6 @@ function ExplanationScreen({
       : analysis.severity === "Medium"
         ? "Some attention needed"
         : "Low concern"
-  const confidenceLabel =
-    analysis.resolutionConfidence >= 85
-      ? "Strong path to resolution"
-      : analysis.resolutionConfidence >= 65
-        ? "Good path with timely action"
-        : "Support guidance recommended"
 
   return (
     <>
@@ -1659,46 +1668,9 @@ function ExplanationScreen({
             </div>
           </section>
 
-          <section className="panel confidence-section">
-            <div
-              className="confidence-ring"
-              style={
-                {
-                  "--confidence": `${analysis.resolutionConfidence * 3.6}deg`,
-                } as React.CSSProperties
-              }
-            >
-              <div>
-                <strong>{analysis.resolutionConfidence}</strong>
-                <small>%</small>
-              </div>
-            </div>
-            <div className="confidence-copy">
-              <span className="section-label">03 · RESOLUTION CONFIDENCE</span>
-              <h2>{confidenceLabel}</h2>
-              <p>
-                This score reflects the issue type, likely review path, and
-                whether there is a clear action you can take. Completing the
-                checklist can improve your readiness.
-              </p>
-              <div>
-                <span>
-                  <Icon name="check" size={14} /> Clear first action
-                </span>
-                <span>
-                  <Icon name="time" size={14} /> {analysis.estimatedResolution}
-                </span>
-                <span>
-                  <Icon name="sparkles" size={14} />{" "}
-                  {analysis.analysisConfidence}% notice match
-                </span>
-              </div>
-            </div>
-          </section>
-
           <section className="panel explanation-section action-plan-preview">
             <div className="explanation-section-head">
-              <span className="section-number">04</span>
+              <span className="section-number">03</span>
               <div>
                 <span className="section-label">REQUIRED ACTIONS</span>
                 <h2>Your calm, focused next steps</h2>
@@ -1778,7 +1750,7 @@ function ExplanationScreen({
         </div>
         <div className="next-bar">
           <div>
-            <span>05 · RESOLUTION CHECKLIST</span>
+            <span>04 · RESOLUTION CHECKLIST</span>
             <strong>
               Take it one step at a time. We’ll keep your plan organized.
             </strong>
@@ -1810,10 +1782,6 @@ function Dashboard({
       ),
     )
   const progress = Math.round((done / tasks.length) * 100)
-  const confidence = Math.min(
-    98,
-    Math.round(analysis.resolutionConfidence + progress * 0.12),
-  )
   const topTask = tasks.find((task) => !task.done) ?? tasks[tasks.length - 1]
   return (
     <>
@@ -1843,42 +1811,20 @@ function Dashboard({
               className="score-ring"
               style={
                 {
-                  "--progress": `${confidence * 3.6}deg`,
+                  "--progress": `${(done / tasks.length) * 360}deg`,
                 } as React.CSSProperties
               }
             >
               <div>
-                <strong>{confidence}</strong>
-                <small>%</small>
+                <strong>{done}</strong>
+                <small>/{tasks.length}</small>
               </div>
             </div>
             <div>
-              <span>RESOLUTION CONFIDENCE</span>
-              <h3>
-                {confidence >= 85
-                  ? "You’re almost there"
-                  : confidence >= 65
-                    ? "A clear path forward"
-                    : "Support review recommended"}
-              </h3>
-              <p>
-                Based on this {analysis.severity.toLowerCase()}-severity issue
-                and your completed steps.
-              </p>
+              <span>YOUR PROGRESS</span>
+              <h3>{done === tasks.length ? "All steps done" : "One step at a time"}</h3>
+              <p>Based on the steps you have marked as complete.</p>
             </div>
-            <span
-              className={`status-badge ${
-                confidence >= 65 ? "success" : "amber"
-              }`}
-            >
-              <i />{" "}
-              {confidence >= 85
-                ? "High"
-                : confidence >= 65
-                  ? "Moderate"
-                  : "Cautious"}{" "}
-              confidence
-            </span>
           </section>
           <section className="panel health-summary">
             <div className="metric">
@@ -2012,7 +1958,7 @@ function Dashboard({
             <Icon name="message" />
           </span>
           <div>
-            <span>06 · SUPPORT SUMMARY</span>
+            <span>05 · SUPPORT SUMMARY</span>
             <strong>We’ve prepared a clear summary of your situation.</strong>
             <p>Send the right context and questions the first time.</p>
           </div>
