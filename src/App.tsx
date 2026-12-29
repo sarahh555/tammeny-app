@@ -203,6 +203,7 @@ type NoticeAnalysis = {
   reason: string
   reassurance: string
   moneyStatus: string
+  unclear?: boolean
   accessStatus: string
   durationStatus: string
   accountHealth: string
@@ -844,6 +845,81 @@ function analyzeNotice(rawNotice: string): NoticeAnalysis {
     ],
   }
 }
+// Rules applied to both the Gemini result and the rule-based fallback.
+function applyTrustRules(analysis: NoticeAnalysis): NoticeAnalysis {
+  const text = analysis.notice.toLowerCase()
+
+  const looksLikeAccountNotice =
+    /\b(limit(ed|ation)?|restrict(ed|ion)?|suspend(ed)?|verify|verification|hold|held|reserved|dispute|chargeback|account (is )?(closed|terminated|under review)|unusual activity|suspicious|unauthorized|withdraw(al)?)\b/.test(
+      text,
+    )
+
+  if (!looksLikeAccountNotice) {
+    const unknown = "We can’t tell from this text whether your money is affected."
+    return {
+      ...analysis,
+      unclear: true,
+      issueType: "Unclear message",
+      issueTitle: "Message not recognized",
+      severity: "Low",
+      explanation:
+        "This does not look like an account restriction notice, or it is missing the details needed to assess it.",
+      impact: "Check your official account to see whether anything is restricted.",
+      reason: "The text does not describe a restriction or a request.",
+      reassurance: unknown,
+      moneyStatus: "Not clear from this text",
+      accessStatus: "Not clear from this text",
+      durationStatus: "Not clear from this text",
+      accountHealth: "Unknown",
+      requiredDocuments: ["No specific document named in the notice"],
+      documentGuidance: "Do not upload anything based on this text.",
+      supportSummary:
+        "I received a message about my account and I am not sure what it means. Can you confirm whether my account or balance is affected?",
+      supportQuestions: [
+        "Is there any restriction on my account?",
+        "Is my balance affected?",
+      ],
+      tasks: [
+        {
+          title: "Check your official account",
+          detail:
+            "Open the platform yourself, not through a link in the message, and look for a notice",
+          done: false,
+          priority: "High priority",
+          time: "3 min",
+        },
+      ],
+    }
+  }
+
+  const asksForId =
+    /(upload|provide|send|submit)[^.]{0,40}(photo id|government id|passport|identity document)|(verify|confirm) your identity/.test(
+      text,
+    )
+  if (!asksForId) return analysis
+
+  return {
+    ...analysis,
+    tasks: [
+      {
+        title: "Verify your identity",
+        detail:
+          "The notice asks for this. Upload your ID only inside your official account",
+        done: false,
+        priority: "High priority",
+        time: "5 min",
+      },
+      ...analysis.tasks
+        .filter((task) => !/identity|photo id/i.test(task.title))
+        .map((task) =>
+          task.priority === "High priority"
+            ? { ...task, priority: "Required" as const }
+            : task,
+        ),
+    ],
+  }
+}
+
 function mapAiToAnalysis(
   notice: string,
   ai: Awaited<ReturnType<typeof analyzeAccountNotice>>,
@@ -1422,20 +1498,23 @@ function ExplanationScreen({
   menu: () => void
   analysis: NoticeAnalysis
 }) {
-  const safetyHeadline =
-    analysis.severity === "High"
+  const safetyHeadline = analysis.unclear
+    ? "We can’t tell from this text whether your money is affected."
+    : analysis.severity === "High"
       ? "Your money has not disappeared, but access needs attention."
       : analysis.severity === "Medium"
         ? "Your money is likely safe, with some access temporarily limited."
         : "Your money is likely safe."
-  const concernGuidance =
-    analysis.severity === "High"
+  const concernGuidance = analysis.unclear
+    ? "Check your official account before doing anything"
+    : analysis.severity === "High"
       ? "Stay calm, but act today"
       : analysis.severity === "Medium"
         ? "Pay attention and follow the next steps"
         : "Low concern — a routine action is usually enough"
-  const concernLabel =
-    analysis.severity === "High"
+  const concernLabel = analysis.unclear
+    ? "Not enough information"
+    : analysis.severity === "High"
       ? "Prompt attention recommended"
       : analysis.severity === "Medium"
         ? "Some attention needed"
@@ -1954,7 +2033,10 @@ function SupportSummary({
   analysis: NoticeAnalysis
 }) {
   const [copied, setCopied] = useState(false)
-  const [sent, setSent] = useState(false)
+  const [recipient, setRecipient] = useState("")
+  const [subject, setSubject] = useState(
+    `${analysis.issueTitle} — Account review`,
+  )
   const preparedDate = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
@@ -2090,17 +2172,26 @@ Estimated resolution: ${analysis.estimatedResolution}`
               <span>EMAIL PREVIEW</span>
               <label>
                 TO
-                <input defaultValue="support@payments.com" />
+                <input
+                  value={recipient}
+                  onChange={(e) => setRecipient(e.target.value)}
+                  placeholder="Official support email, if the platform gives one"
+                />
               </label>
               <label>
                 SUBJECT
                 <input
-                  defaultValue={`${analysis.issueTitle} — Account review`}
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
                 />
               </label>
-              <Button className="full-width" onClick={() => setSent(true)}>
-                <Icon name={sent ? "check" : "send"} />{" "}
-                {sent ? "Summary sent" : "Open in email"}
+              <Button
+                className="full-width"
+                onClick={() => {
+                  window.location.href = `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(summaryText)}`
+                }}
+              >
+                <Icon name="send" /> Open email draft
               </Button>
             </section>
                                     <section className="panel">
@@ -2279,7 +2370,7 @@ function CopilotChat({
                 {message.text}
               </div>
             ) : (
-              <div className="ai-message" key={`${mشt}-${index}`}>
+              <div className="ai-message" key={`${message.text}-${index}`}>
                 <span className="copilot-icon">
                   <Icon name="sparkles" size={14} />
                 </span>
@@ -2336,9 +2427,9 @@ function Product({ exit }: { exit: () => void }) {
       platform: "PayPal",
       noticeText: notice,
     })
-    setAnalysis(mapAiToAnalysis(notice, ai, base))
+    setAnalysis(applyTrustRules(mapAiToAnalysis(notice, ai, base)))
   } catch {
-    setAnalysis(base)
+    setAnalysis(applyTrustRules(base))
   }
   setPage("explanation")
 }
